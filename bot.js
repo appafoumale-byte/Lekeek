@@ -3,7 +3,6 @@ const fs = require('fs');
 const path = require('path');
 const {
   Client,
-  Collection,
   GatewayIntentBits,
   Partials,
   REST,
@@ -271,7 +270,25 @@ const COMMANDS = [
     .setName('suggestion')
     .setDescription('Proposer une suggestion')
     .setContexts(InteractionContextType.Guild),
+  new SlashCommandBuilder()
+    .setName('help')
+    .setDescription('Afficher l aide interactive du bot')
+    .setContexts(InteractionContextType.Guild),
 ].map((c) => c.toJSON());
+
+async function deployCommands() {
+  if (!process.env.DISCORD_TOKEN || !process.env.CLIENT_ID) {
+    throw new Error('DISCORD_TOKEN ou CLIENT_ID manquant.');
+  }
+  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+  if (process.env.GUILD_ID) {
+    await rest.put(Routes.applicationGuildCommands(process.env.CLIENT_ID, process.env.GUILD_ID), { body: COMMANDS });
+    console.log('Commandes deployees sur la guilde.');
+  } else {
+    await rest.put(Routes.applicationCommands(process.env.CLIENT_ID), { body: COMMANDS });
+    console.log('Commandes globales deployees.');
+  }
+}
 
 // ---------------- EMBEDS (SANS EMOJI) ----------------
 function buildSuggestionEmbed(data, authorTag) {
@@ -318,18 +335,83 @@ function buildSuggestionRows(client, config, messageId, disabled = false) {
   return [row1, row2];
 }
 
-// ---------------- DEPLOY IF REQUESTED ----------------
+function buildHelpEmbed(section, config) {
+  const base = new EmbedBuilder().setColor(0x6366f1).setTimestamp();
+
+  if (section === 'suggestions') {
+    return base.setTitle('Aide - Suggestions').setDescription(
+      [
+        'Commande : /suggestion (visible par tous)',
+        `Salon configure : <#${config.channels.suggestions}>`,
+        'Votes : Pour, Contre, Neutre (mis a jour en direct)',
+        'Gestion : Suppression par les moderateurs, Approbation / Refus par les admins',
+      ].join('\n')
+    );
+  }
+
+  if (section === 'moderation') {
+    return base.setTitle('Aide - Moderation').setDescription(
+      [
+        'Commande : /moderation (cachee sans permission)',
+        'Actions : Ban, Kick, Derank (avec sauvegarde), Rerank, Timeout 1h, Untimeout, Warn, Casier Canvas, Clear 50, Lock / Unlock',
+        'Securite : verification hierarchique et createurs proteges',
+      ].join('\n')
+    );
+  }
+
+  if (section === 'protection') {
+    const p = config.protection;
+    return base.setTitle('Aide - Protection').setDescription(
+      [
+        'Commande : /protection (cachee sans permission)',
+        `Anti-Ping : ${p.antiPingEnabled ? 'ON' : 'OFF'} (1100148721859170406, 625375232311558166)`,
+        `Anti-Liens : ${p.antiLinksEnabled ? 'ON' : 'OFF'} (mute 3h, exceptions serveur actuel, bot et createurs)`,
+        `Anti-Raid : ${p.antiRaidEnabled ? 'ON' : 'OFF'} (ban definitif)`,
+        `Anti-Nuke : ${p.antiNukeEnabled ? 'ON' : 'OFF'}`,
+        `Lockdown : ${p.lockdownActive ? 'ACTIF' : 'INACTIF'}`,
+      ].join('\n')
+    );
+  }
+
+  if (section === 'setup') {
+    return base.setTitle('Aide - Setup').setDescription(
+      [
+        'Commande : /setup (cachee sans permission Administrateur)',
+        'Reglages : salons suggestions, logs moderation, logs protection, bienvenue Canvas, roles staff/approbateurs/bypass et IDs emojis',
+      ].join('\n')
+    );
+  }
+
+  return base.setTitle('Aide - Menu Principal').setDescription(
+    [
+      'Utilise le menu deroulant ci-dessous pour consulter chaque module.',
+      'Commandes : /suggestion, /help (et /setup, /moderation, /protection pour le staff).',
+    ].join('\n')
+  );
+}
+
+function buildHelpMenu(selected = 'home') {
+  const options = [
+    { label: 'Accueil', value: 'home', description: 'Vue generale du bot' },
+    { label: 'Suggestions', value: 'suggestions', description: 'Votes et gestion staff' },
+    { label: 'Moderation', value: 'moderation', description: 'Sanctions et outils' },
+    { label: 'Protection', value: 'protection', description: 'Anti-ping, anti-liens, anti-raid' },
+    { label: 'Setup', value: 'setup', description: 'Configuration salons et roles' },
+  ].map((opt) => ({ ...opt, default: opt.value === selected }));
+
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder().setCustomId('help_section_select').setPlaceholder('Choisir une categorie...').addOptions(options)
+  );
+}
+
+// ---------------- DEPLOY ONLY MODE ----------------
 if (process.env.DEPLOY === 'true') {
-  (async () => {
-    const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
-    if (process.env.GUILD_ID) {
-      await rest.put(Routes.applicationGuildCommands(process.env.CLIENT_ID, process.env.GUILD_ID), { body: COMMANDS });
-    } else {
-      await rest.put(Routes.applicationCommands(process.env.CLIENT_ID), { body: COMMANDS });
-    }
-    console.log('Commandes deployees.');
-    process.exit(0);
-  })();
+  deployCommands()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
   return;
 }
 
@@ -353,14 +435,19 @@ async function logProtection(guild, config, title, description) {
   if (!chId) return;
   const ch = await guild.channels.fetch(chId).catch(() => null);
   if (ch?.isTextBased()) {
-    await ch.send({
-      embeds: [new EmbedBuilder().setColor(0xdc2626).setTitle(title).setDescription(description).setTimestamp()],
-    }).catch(() => {});
+    await ch
+      .send({
+        embeds: [new EmbedBuilder().setColor(0xdc2626).setTitle(title).setDescription(description).setTimestamp()],
+      })
+      .catch(() => {});
   }
 }
 
-client.once('clientReady', () => {
+client.once('clientReady', async () => {
   console.log(`Connecte en tant que ${client.user.tag}`);
+  if (process.env.AUTO_DEPLOY !== 'false') {
+    await deployCommands().catch((err) => console.error('Auto-deploy erreur:', err));
+  }
 });
 
 client.on('guildMemberAdd', async (member) => {
@@ -385,10 +472,12 @@ client.on('guildMemberAdd', async (member) => {
     if (ch?.isTextBased()) {
       const buf = await createWelcomeCard(member).catch(() => null);
       if (buf) {
-        await ch.send({
-          content: `Bienvenue <@${member.id}>`,
-          files: [new AttachmentBuilder(buf, { name: 'bienvenue.png' })],
-        }).catch(() => {});
+        await ch
+          .send({
+            content: `Bienvenue <@${member.id}>`,
+            files: [new AttachmentBuilder(buf, { name: 'bienvenue.png' })],
+          })
+          .catch(() => {});
       }
     }
   }
@@ -404,7 +493,12 @@ client.on('messageCreate', async (message) => {
     const pinged = message.mentions.users.some((u) => (config.protection.antiPingTargets || []).includes(u.id));
     if (pinged) {
       await message.delete().catch(() => {});
-      await logProtection(message.guild, config, 'Anti-Ping', `Message supprime de <@${message.author.id}> dans <#${message.channel.id}>.`);
+      await logProtection(
+        message.guild,
+        config,
+        'Anti-Ping',
+        `Message supprime de <@${message.author.id}> dans <#${message.channel.id}>.`
+      );
       return;
     }
   }
@@ -413,8 +507,7 @@ client.on('messageCreate', async (message) => {
     const matches = message.content.match(URL_REGEX);
     if (matches && matches.length > 0) {
       const botOk =
-        message.mentions.users.has(client.user.id) ||
-        matches.some((u) => u.toLowerCase().includes(client.user.id));
+        message.mentions.users.has(client.user.id) || matches.some((u) => u.toLowerCase().includes(client.user.id));
 
       const invites = await message.guild.invites.fetch().catch(() => null);
       const codes = new Set();
@@ -436,7 +529,12 @@ client.on('messageCreate', async (message) => {
       if (member?.moderatable) {
         await member.timeout(config.protection.antiLinkMuteMs || 3 * 60 * 60 * 1000, 'Anti-Liens (3h)').catch(() => {});
       }
-      await logProtection(message.guild, config, 'Anti-Liens (Mute 3h)', `Lien supprime et mute 3h pour <@${message.author.id}>.`);
+      await logProtection(
+        message.guild,
+        config,
+        'Anti-Liens (Mute 3h)',
+        `Lien supprime et mute 3h pour <@${message.author.id}>.`
+      );
     }
   }
 });
@@ -465,9 +563,18 @@ client.on('channelDelete', (ch) => ch.guild && handleAntiNuke(ch.guild, AuditLog
 
 client.on('interactionCreate', async (interaction) => {
   try {
+    if (!interaction.guildId) return;
     const config = getGuildConfig(interaction.guildId);
 
     if (interaction.isChatInputCommand()) {
+      if (interaction.commandName === 'help') {
+        return interaction.reply({
+          embeds: [buildHelpEmbed('home', config)],
+          components: [buildHelpMenu('home')],
+          ephemeral: true,
+        });
+      }
+
       if (interaction.commandName === 'setup') {
         if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
         const embed = new EmbedBuilder()
@@ -552,23 +659,46 @@ client.on('interactionCreate', async (interaction) => {
       if (interaction.commandName === 'suggestion') {
         const modal = new ModalBuilder().setCustomId('suggestion_create_modal').setTitle('Nouvelle Suggestion');
         modal.addComponents(
-          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('sugg_title').setLabel('Titre').setStyle(TextInputStyle.Short).setRequired(true)),
-          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('sugg_desc').setLabel('Description').setStyle(TextInputStyle.Paragraph).setRequired(true)),
-          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('sugg_category').setLabel('Categorie').setStyle(TextInputStyle.Short).setRequired(false))
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('sugg_title').setLabel('Titre').setStyle(TextInputStyle.Short).setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('sugg_desc').setLabel('Description').setStyle(TextInputStyle.Paragraph).setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('sugg_category').setLabel('Categorie').setStyle(TextInputStyle.Short).setRequired(false)
+          )
         );
         return interaction.showModal(modal);
       }
     }
 
+    if (interaction.isStringSelectMenu() && interaction.customId === 'help_section_select') {
+      const section = interaction.values[0];
+      return interaction.update({
+        embeds: [buildHelpEmbed(section, config)],
+        components: [buildHelpMenu(section)],
+      });
+    }
+
     if (interaction.isStringSelectMenu() && interaction.customId === 'setup_module_select') {
+      if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
       const v = interaction.values[0];
       if (v === 'emojis') {
         const modal = new ModalBuilder().setCustomId('setup_emojis_modal').setTitle('IDs Emojis');
         modal.addComponents(
-          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('e_goat').setLabel('goat').setStyle(TextInputStyle.Short).setValue(config.emojis.goat.id)),
-          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('e_goated').setLabel('goated').setStyle(TextInputStyle.Short).setValue(config.emojis.goated.id)),
-          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('e_shield').setLabel('shield_blue').setStyle(TextInputStyle.Short).setValue(config.emojis.shield_blue.id)),
-          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('e_verify').setLabel('verify_green').setStyle(TextInputStyle.Short).setValue(config.emojis.verify_green.id))
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('e_goat').setLabel('goat').setStyle(TextInputStyle.Short).setValue(config.emojis.goat.id)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('e_goated').setLabel('goated').setStyle(TextInputStyle.Short).setValue(config.emojis.goated.id)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('e_shield').setLabel('shield_blue').setStyle(TextInputStyle.Short).setValue(config.emojis.shield_blue.id)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('e_verify').setLabel('verify_green').setStyle(TextInputStyle.Short).setValue(config.emojis.verify_green.id)
+          )
         );
         return interaction.showModal(modal);
       }
@@ -576,7 +706,10 @@ client.on('interactionCreate', async (interaction) => {
       const roleMap = { suggestions: 'setup_role_sugg_approvers', moderation: 'setup_role_staff', protection: 'setup_role_bypass' };
       const rows = [
         new ActionRowBuilder().addComponents(
-          new ChannelSelectMenuBuilder().setCustomId(`setup_ch_${chMap[v]}`).setPlaceholder('Choisir le salon').setChannelTypes(ChannelType.GuildText)
+          new ChannelSelectMenuBuilder()
+            .setCustomId(`setup_ch_${chMap[v]}`)
+            .setPlaceholder('Choisir le salon')
+            .setChannelTypes(ChannelType.GuildText)
         ),
       ];
       if (roleMap[v]) {
@@ -610,6 +743,7 @@ client.on('interactionCreate', async (interaction) => {
     }
 
     if (interaction.isStringSelectMenu() && interaction.customId === 'prot_toggle_select') {
+      if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
       const key = interaction.values[0];
       let next = false;
       updateGuildConfig(interaction.guildId, (c) => {
@@ -629,6 +763,7 @@ client.on('interactionCreate', async (interaction) => {
     }
 
     if (interaction.isStringSelectMenu() && interaction.customId === 'mod_action_select') {
+      if (!isModerator(interaction.member, config)) return interaction.reply({ content: 'Moderation requise.', ephemeral: true });
       const action = interaction.values[0];
       if (action === 'clear') {
         const del = await interaction.channel.bulkDelete(50, true).catch(() => null);
@@ -640,7 +775,9 @@ client.on('interactionCreate', async (interaction) => {
         await interaction.channel.permissionOverwrites.edit(everyone, { SendMessages: !cur });
         return interaction.update({ content: !cur ? 'Salon deverrouille.' : 'Salon verrouille.', components: [] });
       }
-      const row = new ActionRowBuilder().addComponents(new UserSelectMenuBuilder().setCustomId(`mod_target_${action}`).setPlaceholder('Cible...'));
+      const row = new ActionRowBuilder().addComponents(
+        new UserSelectMenuBuilder().setCustomId(`mod_target_${action}`).setPlaceholder('Cible...')
+      );
       return interaction.update({ content: `Action ${action} :`, components: [row] });
     }
 
@@ -654,7 +791,11 @@ client.on('interactionCreate', async (interaction) => {
       if (action === 'case') {
         const warns = (config.moderation.warns[targetId] || []).length;
         const buf = await createModCaseCard(member?.user || interaction.user, warns, interaction.guild.name);
-        return interaction.update({ content: 'Casier :', files: [new AttachmentBuilder(buf, { name: 'casier.png' })], components: [] });
+        return interaction.update({
+          content: 'Casier :',
+          files: [new AttachmentBuilder(buf, { name: 'casier.png' })],
+          components: [],
+        });
       }
       if (action === 'derank' && member) {
         const removable = member.roles.cache.filter((r) => r.id !== interaction.guild.id && r.editable);
@@ -670,7 +811,11 @@ client.on('interactionCreate', async (interaction) => {
         return interaction.update({ content: 'Roles restaures.', components: [] });
       }
       const modal = new ModalBuilder().setCustomId(`mod_reason_${action}_${targetId}`).setTitle(`Motif ${action}`);
-      modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('reason').setLabel('Raison').setStyle(TextInputStyle.Paragraph).setRequired(false)));
+      modal.addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder().setCustomId('reason').setLabel('Raison').setStyle(TextInputStyle.Paragraph).setRequired(false)
+        )
+      );
       return interaction.showModal(modal);
     }
 
@@ -773,15 +918,23 @@ client.on('interactionCreate', async (interaction) => {
       }
 
       if (action === 'delete') {
-        if (!canDeleteSuggestions(interaction.member, config)) return interaction.reply({ content: 'Permission insuffisante.', ephemeral: true });
+        if (!canDeleteSuggestions(interaction.member, config)) {
+          return interaction.reply({ content: 'Permission insuffisante.', ephemeral: true });
+        }
         await interaction.message.delete().catch(() => {});
         return interaction.reply({ content: 'Suggestion supprimee.', ephemeral: true });
       }
 
       if (action === 'approve' || action === 'reject') {
-        if (!canApproveSuggestions(interaction.member, config)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
+        if (!canApproveSuggestions(interaction.member, config)) {
+          return interaction.reply({ content: 'Admin requis.', ephemeral: true });
+        }
         const modal = new ModalBuilder().setCustomId(`sugg_dec_${action}_${messageId}`).setTitle('Motif');
-        modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('reason').setLabel('Motif').setStyle(TextInputStyle.Paragraph).setRequired(false)));
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('reason').setLabel('Motif').setStyle(TextInputStyle.Paragraph).setRequired(false)
+          )
+        );
         return interaction.showModal(modal);
       }
     }
