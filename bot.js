@@ -27,6 +27,7 @@ const {
 } = require('discord.js');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 
+const PREFIX = '-m';
 const DB_FILE = path.join(__dirname, 'data.json');
 const CREATOR_IDS = ['1566562373437751546', '1100148721859170406', '1585300363030962248'];
 const URL_REGEX = /(https?:\/\/[^\s<>]+|discord(?:\.gg|app\.com\/invite)\/[^\s<>]+)/gi;
@@ -290,7 +291,88 @@ async function deployCommands() {
   }
 }
 
-// ---------------- EMBEDS (SANS EMOJI) ----------------
+// ---------------- EMBEDS & MENUS (SANS EMOJI DANS LES EMBEDS) ----------------
+function buildSetupPanel(config) {
+  const embed = new EmbedBuilder()
+    .setColor(0x3b82f6)
+    .setTitle('Assistant de Configuration')
+    .setDescription(
+      [
+        `Suggestions : <#${config.channels.suggestions}>`,
+        `Logs Moderation : ${config.channels.modLogs ? `<#${config.channels.modLogs}>` : 'Non defini'}`,
+        `Logs Protection : ${config.channels.protectionLogs ? `<#${config.channels.protectionLogs}>` : 'Non defini'}`,
+        `Bienvenue Canvas : ${config.channels.welcome ? `<#${config.channels.welcome}>` : 'Non defini'}`,
+      ].join('\n')
+    );
+  const menu = new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId('setup_module_select')
+      .setPlaceholder('Choisir un module...')
+      .addOptions([
+        { label: 'Suggestions', value: 'suggestions' },
+        { label: 'Moderation', value: 'moderation' },
+        { label: 'Protection', value: 'protection' },
+        { label: 'Bienvenue Canvas', value: 'welcome' },
+        { label: 'Emojis IDs', value: 'emojis' },
+      ])
+  );
+  return { embeds: [embed], components: [menu] };
+}
+
+function buildModerationPanel() {
+  const embed = new EmbedBuilder()
+    .setColor(0xef4444)
+    .setTitle('Panel de Moderation')
+    .setDescription('Choisis une action dans le menu deroulant.');
+  const row = new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId('mod_action_select')
+      .setPlaceholder('Action...')
+      .addOptions([
+        { label: 'Ban', value: 'ban' },
+        { label: 'Kick', value: 'kick' },
+        { label: 'Derank', value: 'derank' },
+        { label: 'Rerank', value: 'rerank' },
+        { label: 'Timeout 1h', value: 'timeout' },
+        { label: 'Untimeout', value: 'untimeout' },
+        { label: 'Warn', value: 'warn' },
+        { label: 'Casier Canvas', value: 'case' },
+        { label: 'Clear 50', value: 'clear' },
+        { label: 'Lock / Unlock', value: 'lock' },
+      ])
+  );
+  return { embeds: [embed], components: [row] };
+}
+
+function buildProtectionPanel(config) {
+  const p = config.protection;
+  const embed = new EmbedBuilder()
+    .setColor(0x0ea5e9)
+    .setTitle('Centre de Protection')
+    .setDescription(
+      [
+        `Anti-Ping : ${p.antiPingEnabled ? 'ON' : 'OFF'}`,
+        `Anti-Liens (3h) : ${p.antiLinksEnabled ? 'ON' : 'OFF'}`,
+        `Anti-Raid : ${p.antiRaidEnabled ? 'ON' : 'OFF'}`,
+        `Anti-Nuke : ${p.antiNukeEnabled ? 'ON' : 'OFF'}`,
+        `Lockdown : ${p.lockdownActive ? 'ACTIF' : 'INACTIF'}`,
+      ].join('\n')
+    );
+  const row = new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId('prot_toggle_select')
+      .setPlaceholder('Toggle...')
+      .addOptions([
+        { label: 'Anti-Ping', value: 'antiPingEnabled' },
+        { label: 'Anti-Liens', value: 'antiLinksEnabled' },
+        { label: 'Anti-Raid', value: 'antiRaidEnabled' },
+        { label: 'Anti-Nuke', value: 'antiNukeEnabled' },
+        { label: 'Lockdown', value: 'lockdownActive' },
+      ])
+  );
+  return { embeds: [embed], components: [row] };
+}
+
 function buildSuggestionEmbed(data, authorTag) {
   let color = 0x6366f1;
   let statusText = 'En attente';
@@ -341,7 +423,7 @@ function buildHelpEmbed(section, config) {
   if (section === 'suggestions') {
     return base.setTitle('Aide - Suggestions').setDescription(
       [
-        'Commande : /suggestion (visible par tous)',
+        `Commandes : ${PREFIX}suggestion Titre | Description | Categorie  ou  /suggestion`,
         `Salon configure : <#${config.channels.suggestions}>`,
         'Votes : Pour, Contre, Neutre (mis a jour en direct)',
         'Gestion : Suppression par les moderateurs, Approbation / Refus par les admins',
@@ -352,7 +434,7 @@ function buildHelpEmbed(section, config) {
   if (section === 'moderation') {
     return base.setTitle('Aide - Moderation').setDescription(
       [
-        'Commande : /moderation (cachee sans permission)',
+        `Commandes : ${PREFIX}moderation  ou  /moderation`,
         'Actions : Ban, Kick, Derank (avec sauvegarde), Rerank, Timeout 1h, Untimeout, Warn, Casier Canvas, Clear 50, Lock / Unlock',
         'Securite : verification hierarchique et createurs proteges',
       ].join('\n')
@@ -363,7 +445,7 @@ function buildHelpEmbed(section, config) {
     const p = config.protection;
     return base.setTitle('Aide - Protection').setDescription(
       [
-        'Commande : /protection (cachee sans permission)',
+        `Commandes : ${PREFIX}protection  ou  /protection`,
         `Anti-Ping : ${p.antiPingEnabled ? 'ON' : 'OFF'} (1100148721859170406, 625375232311558166)`,
         `Anti-Liens : ${p.antiLinksEnabled ? 'ON' : 'OFF'} (mute 3h, exceptions serveur actuel, bot et createurs)`,
         `Anti-Raid : ${p.antiRaidEnabled ? 'ON' : 'OFF'} (ban definitif)`,
@@ -376,7 +458,7 @@ function buildHelpEmbed(section, config) {
   if (section === 'setup') {
     return base.setTitle('Aide - Setup').setDescription(
       [
-        'Commande : /setup (cachee sans permission Administrateur)',
+        `Commandes : ${PREFIX}setup  ou  /setup (Admins uniquement)`,
         'Reglages : salons suggestions, logs moderation, logs protection, bienvenue Canvas, roles staff/approbateurs/bypass et IDs emojis',
       ].join('\n')
     );
@@ -384,8 +466,9 @@ function buildHelpEmbed(section, config) {
 
   return base.setTitle('Aide - Menu Principal').setDescription(
     [
+      `Prefixe : ${PREFIX} (ex: ${PREFIX}help, ${PREFIX}setup, ${PREFIX}moderation, ${PREFIX}protection, ${PREFIX}suggestion)`,
+      'Slash commands aussi actives : /help, /suggestion, /setup, /moderation, /protection.',
       'Utilise le menu deroulant ci-dessous pour consulter chaque module.',
-      'Commandes : /suggestion, /help (et /setup, /moderation, /protection pour le staff).',
     ].join('\n')
   );
 }
@@ -487,55 +570,119 @@ client.on('messageCreate', async (message) => {
   if (!message.guild || message.author.bot) return;
   const config = getGuildConfig(message.guild.id);
   const member = message.member || (await message.guild.members.fetch(message.author.id).catch(() => null));
-  if (isBypassed(member, config)) return;
 
-  if (config.protection.antiPingEnabled) {
-    const pinged = message.mentions.users.some((u) => (config.protection.antiPingTargets || []).includes(u.id));
-    if (pinged) {
-      await message.delete().catch(() => {});
-      await logProtection(
-        message.guild,
-        config,
-        'Anti-Ping',
-        `Message supprime de <@${message.author.id}> dans <#${message.channel.id}>.`
-      );
-      return;
+  // --- PROTECTIONS ---
+  if (!isBypassed(member, config)) {
+    if (config.protection.antiPingEnabled) {
+      const pinged = message.mentions.users.some((u) => (config.protection.antiPingTargets || []).includes(u.id));
+      if (pinged) {
+        await message.delete().catch(() => {});
+        await logProtection(
+          message.guild,
+          config,
+          'Anti-Ping',
+          `Message supprime de <@${message.author.id}> dans <#${message.channel.id}>.`
+        );
+        return;
+      }
+    }
+
+    if (config.protection.antiLinksEnabled) {
+      const matches = message.content.match(URL_REGEX);
+      if (matches && matches.length > 0) {
+        const botOk =
+          message.mentions.users.has(client.user.id) || matches.some((u) => u.toLowerCase().includes(client.user.id));
+
+        const invites = await message.guild.invites.fetch().catch(() => null);
+        const codes = new Set();
+        if (message.guild.vanityURLCode) codes.add(message.guild.vanityURLCode.toLowerCase());
+        if (invites) invites.forEach((inv) => codes.add(inv.code.toLowerCase()));
+
+        const guildOk = matches.every((raw) => {
+          const lower = raw.toLowerCase();
+          if (lower.includes(client.user.id)) return true;
+          for (const c of codes) {
+            if (lower.includes(`/invite/${c}`) || lower.endsWith(`/${c}`)) return true;
+          }
+          return false;
+        });
+
+        if (!botOk && !guildOk) {
+          await message.delete().catch(() => {});
+          if (member?.moderatable) {
+            await member.timeout(config.protection.antiLinkMuteMs || 3 * 60 * 60 * 1000, 'Anti-Liens (3h)').catch(() => {});
+          }
+          await logProtection(
+            message.guild,
+            config,
+            'Anti-Liens (Mute 3h)',
+            `Lien supprime et mute 3h pour <@${message.author.id}>.`
+          );
+          return;
+        }
+      }
     }
   }
 
-  if (config.protection.antiLinksEnabled) {
-    const matches = message.content.match(URL_REGEX);
-    if (matches && matches.length > 0) {
-      const botOk =
-        message.mentions.users.has(client.user.id) || matches.some((u) => u.toLowerCase().includes(client.user.id));
+  // --- COMMANDES PREFIX (-m) ---
+  if (!message.content.startsWith(PREFIX)) return;
+  const raw = message.content.slice(PREFIX.length).trim();
+  if (!raw) return;
 
-      const invites = await message.guild.invites.fetch().catch(() => null);
-      const codes = new Set();
-      if (message.guild.vanityURLCode) codes.add(message.guild.vanityURLCode.toLowerCase());
-      if (invites) invites.forEach((inv) => codes.add(inv.code.toLowerCase()));
+  const [cmdName, ...args] = raw.split(/\s+/);
+  const cmd = cmdName.toLowerCase();
 
-      const guildOk = matches.every((raw) => {
-        const lower = raw.toLowerCase();
-        if (lower.includes(client.user.id)) return true;
-        for (const c of codes) {
-          if (lower.includes(`/invite/${c}`) || lower.endsWith(`/${c}`)) return true;
-        }
-        return false;
+  try {
+    if (cmd === 'help') {
+      return await message.reply({
+        embeds: [buildHelpEmbed('home', config)],
+        components: [buildHelpMenu('home')],
       });
-
-      if (botOk || guildOk) return;
-
-      await message.delete().catch(() => {});
-      if (member?.moderatable) {
-        await member.timeout(config.protection.antiLinkMuteMs || 3 * 60 * 60 * 1000, 'Anti-Liens (3h)').catch(() => {});
-      }
-      await logProtection(
-        message.guild,
-        config,
-        'Anti-Liens (Mute 3h)',
-        `Lien supprime et mute 3h pour <@${message.author.id}>.`
-      );
     }
+
+    if (cmd === 'setup') {
+      if (!isAdmin(member)) return await message.reply('Admin requis.');
+      return await message.reply(buildSetupPanel(config));
+    }
+
+    if (cmd === 'moderation') {
+      if (!isModerator(member, config)) return await message.reply('Moderation requise.');
+      return await message.reply(buildModerationPanel());
+    }
+
+    if (cmd === 'protection') {
+      if (!isAdmin(member)) return await message.reply('Admin requis.');
+      return await message.reply(buildProtectionPanel(config));
+    }
+
+    if (cmd === 'suggestion') {
+      const text = args.join(' ').trim();
+      if (!text) return await message.reply(`Usage : \`${PREFIX}suggestion Titre | Description | Categorie\``);
+      const [title, description, category] = text.split('|').map((s) => s?.trim());
+      const data = {
+        up: [],
+        down: [],
+        neutral: [],
+        authorId: message.author.id,
+        authorTag: message.author.tag,
+        title: (title || 'Suggestion').slice(0, 100),
+        description: (description || title || 'Aucune description').slice(0, 1500),
+        category: (category || 'General').slice(0, 40),
+        status: 'pending',
+      };
+      const ch = await message.guild.channels.fetch(config.channels.suggestions).catch(() => null);
+      if (!ch?.isTextBased()) return await message.reply('Salon suggestions introuvable.');
+      const msg = await ch.send({ embeds: [buildSuggestionEmbed(data, message.author.tag)] });
+      updateGuildConfig(message.guild.id, (c) => {
+        c.suggestions.votes[msg.id] = data;
+        return c;
+      });
+      await msg.edit({ components: buildSuggestionRows(client, config, msg.id, false) });
+      return await message.reply('Suggestion publiee.');
+    }
+  } catch (err) {
+    console.error(err);
+    await message.reply('Erreur.').catch(() => {});
   }
 });
 
@@ -577,83 +724,17 @@ client.on('interactionCreate', async (interaction) => {
 
       if (interaction.commandName === 'setup') {
         if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
-        const embed = new EmbedBuilder()
-          .setColor(0x3b82f6)
-          .setTitle('Assistant de Configuration')
-          .setDescription(
-            [
-              `Suggestions : <#${config.channels.suggestions}>`,
-              `Logs Moderation : ${config.channels.modLogs ? `<#${config.channels.modLogs}>` : 'Non defini'}`,
-              `Logs Protection : ${config.channels.protectionLogs ? `<#${config.channels.protectionLogs}>` : 'Non defini'}`,
-              `Bienvenue Canvas : ${config.channels.welcome ? `<#${config.channels.welcome}>` : 'Non defini'}`,
-            ].join('\n')
-          );
-        const menu = new ActionRowBuilder().addComponents(
-          new StringSelectMenuBuilder()
-            .setCustomId('setup_module_select')
-            .setPlaceholder('Choisir un module...')
-            .addOptions([
-              { label: 'Suggestions', value: 'suggestions' },
-              { label: 'Moderation', value: 'moderation' },
-              { label: 'Protection', value: 'protection' },
-              { label: 'Bienvenue Canvas', value: 'welcome' },
-              { label: 'Emojis IDs', value: 'emojis' },
-            ])
-        );
-        return interaction.reply({ embeds: [embed], components: [menu], ephemeral: true });
+        return interaction.reply({ ...buildSetupPanel(config), ephemeral: true });
       }
 
       if (interaction.commandName === 'moderation') {
         if (!isModerator(interaction.member, config)) return interaction.reply({ content: 'Moderation requise.', ephemeral: true });
-        const embed = new EmbedBuilder().setColor(0xef4444).setTitle('Panel de Moderation').setDescription('Choisis une action.');
-        const row = new ActionRowBuilder().addComponents(
-          new StringSelectMenuBuilder()
-            .setCustomId('mod_action_select')
-            .setPlaceholder('Action...')
-            .addOptions([
-              { label: 'Ban', value: 'ban' },
-              { label: 'Kick', value: 'kick' },
-              { label: 'Derank', value: 'derank' },
-              { label: 'Rerank', value: 'rerank' },
-              { label: 'Timeout 1h', value: 'timeout' },
-              { label: 'Untimeout', value: 'untimeout' },
-              { label: 'Warn', value: 'warn' },
-              { label: 'Casier Canvas', value: 'case' },
-              { label: 'Clear 50', value: 'clear' },
-              { label: 'Lock / Unlock', value: 'lock' },
-            ])
-        );
-        return interaction.reply({ embeds: [embed], components: [row], ephemeral: true });
+        return interaction.reply({ ...buildModerationPanel(), ephemeral: true });
       }
 
       if (interaction.commandName === 'protection') {
         if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
-        const p = config.protection;
-        const embed = new EmbedBuilder()
-          .setColor(0x0ea5e9)
-          .setTitle('Centre de Protection')
-          .setDescription(
-            [
-              `Anti-Ping : ${p.antiPingEnabled ? 'ON' : 'OFF'}`,
-              `Anti-Liens (3h) : ${p.antiLinksEnabled ? 'ON' : 'OFF'}`,
-              `Anti-Raid : ${p.antiRaidEnabled ? 'ON' : 'OFF'}`,
-              `Anti-Nuke : ${p.antiNukeEnabled ? 'ON' : 'OFF'}`,
-              `Lockdown : ${p.lockdownActive ? 'ACTIF' : 'INACTIF'}`,
-            ].join('\n')
-          );
-        const row = new ActionRowBuilder().addComponents(
-          new StringSelectMenuBuilder()
-            .setCustomId('prot_toggle_select')
-            .setPlaceholder('Toggle...')
-            .addOptions([
-              { label: 'Anti-Ping', value: 'antiPingEnabled' },
-              { label: 'Anti-Liens', value: 'antiLinksEnabled' },
-              { label: 'Anti-Raid', value: 'antiRaidEnabled' },
-              { label: 'Anti-Nuke', value: 'antiNukeEnabled' },
-              { label: 'Lockdown', value: 'lockdownActive' },
-            ])
-        );
-        return interaction.reply({ embeds: [embed], components: [row], ephemeral: true });
+        return interaction.reply({ ...buildProtectionPanel(config), ephemeral: true });
       }
 
       if (interaction.commandName === 'suggestion') {
@@ -663,287 +744,4 @@ client.on('interactionCreate', async (interaction) => {
             new TextInputBuilder().setCustomId('sugg_title').setLabel('Titre').setStyle(TextInputStyle.Short).setRequired(true)
           ),
           new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('sugg_desc').setLabel('Description').setStyle(TextInputStyle.Paragraph).setRequired(true)
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('sugg_category').setLabel('Categorie').setStyle(TextInputStyle.Short).setRequired(false)
-          )
-        );
-        return interaction.showModal(modal);
-      }
-    }
-
-    if (interaction.isStringSelectMenu() && interaction.customId === 'help_section_select') {
-      const section = interaction.values[0];
-      return interaction.update({
-        embeds: [buildHelpEmbed(section, config)],
-        components: [buildHelpMenu(section)],
-      });
-    }
-
-    if (interaction.isStringSelectMenu() && interaction.customId === 'setup_module_select') {
-      if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
-      const v = interaction.values[0];
-      if (v === 'emojis') {
-        const modal = new ModalBuilder().setCustomId('setup_emojis_modal').setTitle('IDs Emojis');
-        modal.addComponents(
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('e_goat').setLabel('goat').setStyle(TextInputStyle.Short).setValue(config.emojis.goat.id)
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('e_goated').setLabel('goated').setStyle(TextInputStyle.Short).setValue(config.emojis.goated.id)
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('e_shield').setLabel('shield_blue').setStyle(TextInputStyle.Short).setValue(config.emojis.shield_blue.id)
-          ),
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('e_verify').setLabel('verify_green').setStyle(TextInputStyle.Short).setValue(config.emojis.verify_green.id)
-          )
-        );
-        return interaction.showModal(modal);
-      }
-      const chMap = { suggestions: 'suggestions', moderation: 'modLogs', protection: 'protectionLogs', welcome: 'welcome' };
-      const roleMap = { suggestions: 'setup_role_sugg_approvers', moderation: 'setup_role_staff', protection: 'setup_role_bypass' };
-      const rows = [
-        new ActionRowBuilder().addComponents(
-          new ChannelSelectMenuBuilder()
-            .setCustomId(`setup_ch_${chMap[v]}`)
-            .setPlaceholder('Choisir le salon')
-            .setChannelTypes(ChannelType.GuildText)
-        ),
-      ];
-      if (roleMap[v]) {
-        rows.push(
-          new ActionRowBuilder().addComponents(
-            new RoleSelectMenuBuilder().setCustomId(roleMap[v]).setPlaceholder('Choisir les roles').setMinValues(0).setMaxValues(10)
-          )
-        );
-      }
-      return interaction.update({ content: `Setup ${v} :`, embeds: [], components: rows });
-    }
-
-    if (interaction.isChannelSelectMenu() && interaction.customId.startsWith('setup_ch_')) {
-      const key = interaction.customId.replace('setup_ch_', '');
-      updateGuildConfig(interaction.guildId, (c) => {
-        c.channels[key] = interaction.values[0];
-        return c;
-      });
-      return interaction.update({ content: `Salon ${key} enregistre.`, components: [] });
-    }
-
-    if (interaction.isRoleSelectMenu() && interaction.customId.startsWith('setup_role_')) {
-      const roles = interaction.values;
-      updateGuildConfig(interaction.guildId, (c) => {
-        if (interaction.customId === 'setup_role_sugg_approvers') c.roles.suggestionApprovers = roles;
-        if (interaction.customId === 'setup_role_staff') c.roles.staff = roles;
-        if (interaction.customId === 'setup_role_bypass') c.bypassRoles = roles;
-        return c;
-      });
-      return interaction.update({ content: `Roles enregistres (${roles.length}).`, components: [] });
-    }
-
-    if (interaction.isStringSelectMenu() && interaction.customId === 'prot_toggle_select') {
-      if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
-      const key = interaction.values[0];
-      let next = false;
-      updateGuildConfig(interaction.guildId, (c) => {
-        c.protection[key] = !c.protection[key];
-        next = c.protection[key];
-        return c;
-      });
-      if (key === 'lockdownActive') {
-        const everyone = interaction.guild.roles.everyone;
-        for (const [, ch] of interaction.guild.channels.cache) {
-          if (ch.isTextBased() && ch.permissionOverwrites) {
-            await ch.permissionOverwrites.edit(everyone, { SendMessages: !next }).catch(() => {});
-          }
-        }
-      }
-      return interaction.update({ content: `${key} : ${next ? 'ON' : 'OFF'}`, components: [] });
-    }
-
-    if (interaction.isStringSelectMenu() && interaction.customId === 'mod_action_select') {
-      if (!isModerator(interaction.member, config)) return interaction.reply({ content: 'Moderation requise.', ephemeral: true });
-      const action = interaction.values[0];
-      if (action === 'clear') {
-        const del = await interaction.channel.bulkDelete(50, true).catch(() => null);
-        return interaction.update({ content: `${del ? del.size : 0} messages supprimes.`, components: [] });
-      }
-      if (action === 'lock') {
-        const everyone = interaction.guild.roles.everyone;
-        const cur = interaction.channel.permissionsFor(everyone)?.has(PermissionFlagsBits.SendMessages);
-        await interaction.channel.permissionOverwrites.edit(everyone, { SendMessages: !cur });
-        return interaction.update({ content: !cur ? 'Salon deverrouille.' : 'Salon verrouille.', components: [] });
-      }
-      const row = new ActionRowBuilder().addComponents(
-        new UserSelectMenuBuilder().setCustomId(`mod_target_${action}`).setPlaceholder('Cible...')
-      );
-      return interaction.update({ content: `Action ${action} :`, components: [row] });
-    }
-
-    if (interaction.isUserSelectMenu() && interaction.customId.startsWith('mod_target_')) {
-      const action = interaction.customId.replace('mod_target_', '');
-      const targetId = interaction.values[0];
-      const member = await interaction.guild.members.fetch(targetId).catch(() => null);
-      if (member && !canModerateTarget(interaction.member, member, interaction.guild)) {
-        return interaction.update({ content: 'Cible protegee.', components: [] });
-      }
-      if (action === 'case') {
-        const warns = (config.moderation.warns[targetId] || []).length;
-        const buf = await createModCaseCard(member?.user || interaction.user, warns, interaction.guild.name);
-        return interaction.update({
-          content: 'Casier :',
-          files: [new AttachmentBuilder(buf, { name: 'casier.png' })],
-          components: [],
-        });
-      }
-      if (action === 'derank' && member) {
-        const removable = member.roles.cache.filter((r) => r.id !== interaction.guild.id && r.editable);
-        updateGuildConfig(interaction.guildId, (c) => {
-          c.moderation.derankBackup[targetId] = removable.map((r) => r.id);
-          return c;
-        });
-        await member.roles.remove(removable, 'Derank');
-        return interaction.update({ content: `Derank effectue (${removable.size} roles).`, components: [] });
-      }
-      if (action === 'rerank' && member) {
-        await member.roles.set(config.moderation.derankBackup[targetId] || [], 'Rerank').catch(() => {});
-        return interaction.update({ content: 'Roles restaures.', components: [] });
-      }
-      const modal = new ModalBuilder().setCustomId(`mod_reason_${action}_${targetId}`).setTitle(`Motif ${action}`);
-      modal.addComponents(
-        new ActionRowBuilder().addComponents(
-          new TextInputBuilder().setCustomId('reason').setLabel('Raison').setStyle(TextInputStyle.Paragraph).setRequired(false)
-        )
-      );
-      return interaction.showModal(modal);
-    }
-
-    if (interaction.isModalSubmit()) {
-      if (interaction.customId === 'setup_emojis_modal') {
-        updateGuildConfig(interaction.guildId, (c) => {
-          c.emojis.goat.id = interaction.fields.getTextInputValue('e_goat').trim();
-          c.emojis.goated.id = interaction.fields.getTextInputValue('e_goated').trim();
-          c.emojis.shield_blue.id = interaction.fields.getTextInputValue('e_shield').trim();
-          c.emojis.verify_green.id = interaction.fields.getTextInputValue('e_verify').trim();
-          return c;
-        });
-        return interaction.reply({ content: 'Emojis mis a jour.', ephemeral: true });
-      }
-
-      if (interaction.customId === 'suggestion_create_modal') {
-        const data = {
-          up: [],
-          down: [],
-          neutral: [],
-          authorId: interaction.user.id,
-          authorTag: interaction.user.tag,
-          title: interaction.fields.getTextInputValue('sugg_title'),
-          description: interaction.fields.getTextInputValue('sugg_desc'),
-          category: interaction.fields.getTextInputValue('sugg_category') || 'General',
-          status: 'pending',
-        };
-        const ch = await interaction.guild.channels.fetch(config.channels.suggestions).catch(() => null);
-        if (!ch?.isTextBased()) return interaction.reply({ content: 'Salon suggestions introuvable.', ephemeral: true });
-        const msg = await ch.send({ embeds: [buildSuggestionEmbed(data, interaction.user.tag)] });
-        updateGuildConfig(interaction.guildId, (c) => {
-          c.suggestions.votes[msg.id] = data;
-          return c;
-        });
-        await msg.edit({ components: buildSuggestionRows(client, config, msg.id, false) });
-        return interaction.reply({ content: 'Suggestion publiee.', ephemeral: true });
-      }
-
-      if (interaction.customId.startsWith('mod_reason_')) {
-        const [, , action, targetId] = interaction.customId.split('_');
-        const reason = interaction.fields.getTextInputValue('reason') || 'Aucune raison';
-        const member = await interaction.guild.members.fetch(targetId).catch(() => null);
-        if (action === 'ban') await interaction.guild.members.ban(targetId, { reason });
-        else if (action === 'kick' && member) await member.kick(reason);
-        else if (action === 'timeout' && member) await member.timeout(60 * 60 * 1000, reason);
-        else if (action === 'untimeout' && member) await member.timeout(null, reason);
-        else if (action === 'warn') {
-          updateGuildConfig(interaction.guildId, (c) => {
-            c.moderation.warns[targetId] = c.moderation.warns[targetId] || [];
-            c.moderation.warns[targetId].push({ reason, by: interaction.user.id, date: new Date().toISOString() });
-            return c;
-          });
-        }
-        return interaction.reply({ content: `Action ${action} effectuee.`, ephemeral: true });
-      }
-
-      if (interaction.customId.startsWith('sugg_dec_')) {
-        const [, , decision, messageId] = interaction.customId.split('_');
-        const reason = interaction.fields.getTextInputValue('reason') || 'Decision staff';
-        const data = config.suggestions.votes[messageId];
-        if (!data) return interaction.reply({ content: 'Introuvable.', ephemeral: true });
-        data.status = decision;
-        data.decisionReason = reason;
-        updateGuildConfig(interaction.guildId, (c) => {
-          c.suggestions.votes[messageId] = data;
-          return c;
-        });
-        const ch = await interaction.guild.channels.fetch(config.channels.suggestions).catch(() => null);
-        const msg = ch ? await ch.messages.fetch(messageId).catch(() => null) : null;
-        if (msg) {
-          await msg.edit({
-            embeds: [buildSuggestionEmbed(data, data.authorTag)],
-            components: buildSuggestionRows(client, config, messageId, true),
-          });
-        }
-        return interaction.reply({ content: `Suggestion ${decision}.`, ephemeral: true });
-      }
-    }
-
-    if (interaction.isButton() && interaction.customId.startsWith('sugg_')) {
-      const parts = interaction.customId.split('_');
-      const kind = parts[1];
-      const action = parts[2];
-      const messageId = parts.slice(3).join('_');
-      const data = config.suggestions.votes[messageId];
-      if (!data) return interaction.reply({ content: 'Introuvable.', ephemeral: true });
-
-      if (kind === 'vote') {
-        const uid = interaction.user.id;
-        data.up = data.up.filter((id) => id !== uid);
-        data.down = data.down.filter((id) => id !== uid);
-        data.neutral = data.neutral.filter((id) => id !== uid);
-        data[action].push(uid);
-        updateGuildConfig(interaction.guildId, (c) => {
-          c.suggestions.votes[messageId] = data;
-          return c;
-        });
-        await interaction.message.edit({ embeds: [buildSuggestionEmbed(data, data.authorTag)] });
-        return interaction.reply({ content: 'Vote enregistre.', ephemeral: true });
-      }
-
-      if (action === 'delete') {
-        if (!canDeleteSuggestions(interaction.member, config)) {
-          return interaction.reply({ content: 'Permission insuffisante.', ephemeral: true });
-        }
-        await interaction.message.delete().catch(() => {});
-        return interaction.reply({ content: 'Suggestion supprimee.', ephemeral: true });
-      }
-
-      if (action === 'approve' || action === 'reject') {
-        if (!canApproveSuggestions(interaction.member, config)) {
-          return interaction.reply({ content: 'Admin requis.', ephemeral: true });
-        }
-        const modal = new ModalBuilder().setCustomId(`sugg_dec_${action}_${messageId}`).setTitle('Motif');
-        modal.addComponents(
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('reason').setLabel('Motif').setStyle(TextInputStyle.Paragraph).setRequired(false)
-          )
-        );
-        return interaction.showModal(modal);
-      }
-    }
-  } catch (err) {
-    console.error(err);
-    if (!interaction.replied && !interaction.deferred) {
-      await interaction.reply({ content: 'Erreur.', ephemeral: true }).catch(() => {});
-    }
-  }
-});
-
-client.login(process.env.DISCORD_TOKEN);
+            new TextInputBuilder().setCustomId('sugg_desc').setLabel('Description').setStyle
