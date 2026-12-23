@@ -1,6 +1,7 @@
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
+const http = require('http');
 const {
   Client,
   GatewayIntentBits,
@@ -27,7 +28,7 @@ const {
 } = require('discord.js');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 
-const PREFIX = '-m';
+const PREFIX = '+';
 const DB_FILE = path.join(__dirname, 'data.json');
 const CREATOR_IDS = ['1566562373437751546', '1100148721859170406', '1585300363030962248'];
 const URL_REGEX = /(https?:\/\/[^\s<>]+|discord(?:\.gg|app\.com\/invite)\/[^\s<>]+)/gi;
@@ -624,7 +625,7 @@ client.on('messageCreate', async (message) => {
     }
   }
 
-  // --- COMMANDES PREFIX (-m) ---
+  // --- COMMANDES PREFIX (+) ---
   if (!message.content.startsWith(PREFIX)) return;
   const raw = message.content.slice(PREFIX.length).trim();
   if (!raw) return;
@@ -744,4 +745,306 @@ client.on('interactionCreate', async (interaction) => {
             new TextInputBuilder().setCustomId('sugg_title').setLabel('Titre').setStyle(TextInputStyle.Short).setRequired(true)
           ),
           new ActionRowBuilder().addComponents(
-            new TextInputBuilder().setCustomId('sugg_desc').setLabel('Description').setStyle
+            new TextInputBuilder().setCustomId('sugg_desc').setLabel('Description').setStyle(TextInputStyle.Paragraph).setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('sugg_category').setLabel('Categorie').setStyle(TextInputStyle.Short).setRequired(false)
+          )
+        );
+        return interaction.showModal(modal);
+      }
+    }
+
+    if (interaction.isStringSelectMenu() && interaction.customId === 'help_section_select') {
+      const section = interaction.values[0];
+      return interaction.update({
+        embeds: [buildHelpEmbed(section, config)],
+        components: [buildHelpMenu(section)],
+      });
+    }
+
+    if (interaction.isStringSelectMenu() && interaction.customId === 'setup_module_select') {
+      if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
+      const v = interaction.values[0];
+      if (v === 'emojis') {
+        const modal = new ModalBuilder().setCustomId('setup_emojis_modal').setTitle('IDs Emojis');
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('e_goat').setLabel('goat').setStyle(TextInputStyle.Short).setValue(config.emojis.goat.id)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('e_goated').setLabel('goated').setStyle(TextInputStyle.Short).setValue(config.emojis.goated.id)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('e_shield').setLabel('shield_blue').setStyle(TextInputStyle.Short).setValue(config.emojis.shield_blue.id)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('e_verify').setLabel('verify_green').setStyle(TextInputStyle.Short).setValue(config.emojis.verify_green.id)
+          )
+        );
+        return interaction.showModal(modal);
+      }
+      const chMap = { suggestions: 'suggestions', moderation: 'modLogs', protection: 'protectionLogs', welcome: 'welcome' };
+      const roleMap = { suggestions: 'setup_role_sugg_approvers', moderation: 'setup_role_staff', protection: 'setup_role_bypass' };
+      const rows = [
+        new ActionRowBuilder().addComponents(
+          new ChannelSelectMenuBuilder()
+            .setCustomId(`setup_ch_${chMap[v]}`)
+            .setPlaceholder('Choisir le salon')
+            .setChannelTypes(ChannelType.GuildText)
+        ),
+      ];
+      if (roleMap[v]) {
+        rows.push(
+          new ActionRowBuilder().addComponents(
+            new RoleSelectMenuBuilder().setCustomId(roleMap[v]).setPlaceholder('Choisir les roles').setMinValues(0).setMaxValues(10)
+          )
+        );
+      }
+      return interaction.update({ content: `Setup ${v} :`, embeds: [], components: rows });
+    }
+
+    if (interaction.isChannelSelectMenu() && interaction.customId.startsWith('setup_ch_')) {
+      if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
+      const key = interaction.customId.replace('setup_ch_', '');
+      updateGuildConfig(interaction.guildId, (c) => {
+        c.channels[key] = interaction.values[0];
+        return c;
+      });
+      return interaction.update({ content: `Salon ${key} enregistre.`, components: [] });
+    }
+
+    if (interaction.isRoleSelectMenu() && interaction.customId.startsWith('setup_role_')) {
+      if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
+      const roles = interaction.values;
+      updateGuildConfig(interaction.guildId, (c) => {
+        if (interaction.customId === 'setup_role_sugg_approvers') c.roles.suggestionApprovers = roles;
+        if (interaction.customId === 'setup_role_staff') c.roles.staff = roles;
+        if (interaction.customId === 'setup_role_bypass') c.bypassRoles = roles;
+        return c;
+      });
+      return interaction.update({ content: `Roles enregistres (${roles.length}).`, components: [] });
+    }
+
+    if (interaction.isStringSelectMenu() && interaction.customId === 'prot_toggle_select') {
+      if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
+      const key = interaction.values[0];
+      let next = false;
+      updateGuildConfig(interaction.guildId, (c) => {
+        c.protection[key] = !c.protection[key];
+        next = c.protection[key];
+        return c;
+      });
+      if (key === 'lockdownActive') {
+        const everyone = interaction.guild.roles.everyone;
+        for (const [, ch] of interaction.guild.channels.cache) {
+          if (ch.isTextBased() && ch.permissionOverwrites) {
+            await ch.permissionOverwrites.edit(everyone, { SendMessages: !next }).catch(() => {});
+          }
+        }
+      }
+      return interaction.update({ content: `${key} : ${next ? 'ON' : 'OFF'}`, components: [] });
+    }
+
+    if (interaction.isStringSelectMenu() && interaction.customId === 'mod_action_select') {
+      if (!isModerator(interaction.member, config)) return interaction.reply({ content: 'Moderation requise.', ephemeral: true });
+      const action = interaction.values[0];
+      if (action === 'clear') {
+        const del = await interaction.channel.bulkDelete(50, true).catch(() => null);
+        return interaction.update({ content: `${del ? del.size : 0} messages supprimes.`, components: [] });
+      }
+      if (action === 'lock') {
+        const everyone = interaction.guild.roles.everyone;
+        const cur = interaction.channel.permissionsFor(everyone)?.has(PermissionFlagsBits.SendMessages);
+        await interaction.channel.permissionOverwrites.edit(everyone, { SendMessages: !cur });
+        return interaction.update({ content: !cur ? 'Salon deverrouille.' : 'Salon verrouille.', components: [] });
+      }
+      const row = new ActionRowBuilder().addComponents(
+        new UserSelectMenuBuilder().setCustomId(`mod_target_${action}`).setPlaceholder('Cible...')
+      );
+      return interaction.update({ content: `Action ${action} :`, components: [row] });
+    }
+
+    if (interaction.isUserSelectMenu() && interaction.customId.startsWith('mod_target_')) {
+      if (!isModerator(interaction.member, config)) return interaction.reply({ content: 'Moderation requise.', ephemeral: true });
+      const action = interaction.customId.replace('mod_target_', '');
+      const targetId = interaction.values[0];
+      const member = await interaction.guild.members.fetch(targetId).catch(() => null);
+      if (member && !canModerateTarget(interaction.member, member, interaction.guild)) {
+        return interaction.update({ content: 'Cible protegee.', components: [] });
+      }
+      if (action === 'case') {
+        const warns = (config.moderation.warns[targetId] || []).length;
+        const buf = await createModCaseCard(member?.user || interaction.user, warns, interaction.guild.name);
+        return interaction.update({
+          content: 'Casier :',
+          files: [new AttachmentBuilder(buf, { name: 'casier.png' })],
+          components: [],
+        });
+      }
+      if (action === 'derank' && member) {
+        const removable = member.roles.cache.filter((r) => r.id !== interaction.guild.id && r.editable);
+        updateGuildConfig(interaction.guildId, (c) => {
+          c.moderation.derankBackup[targetId] = removable.map((r) => r.id);
+          return c;
+        });
+        await member.roles.remove(removable, 'Derank');
+        return interaction.update({ content: `Derank effectue (${removable.size} roles).`, components: [] });
+      }
+      if (action === 'rerank' && member) {
+        await member.roles.set(config.moderation.derankBackup[targetId] || [], 'Rerank').catch(() => {});
+        return interaction.update({ content: 'Roles restaures.', components: [] });
+      }
+      const modal = new ModalBuilder().setCustomId(`mod_reason_${action}_${targetId}`).setTitle(`Motif ${action}`);
+      modal.addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder().setCustomId('reason').setLabel('Raison').setStyle(TextInputStyle.Paragraph).setRequired(false)
+        )
+      );
+      return interaction.showModal(modal);
+    }
+
+    if (interaction.isModalSubmit()) {
+      if (interaction.customId === 'setup_emojis_modal') {
+        if (!isAdmin(interaction.member)) return interaction.reply({ content: 'Admin requis.', ephemeral: true });
+        updateGuildConfig(interaction.guildId, (c) => {
+          c.emojis.goat.id = interaction.fields.getTextInputValue('e_goat').trim();
+          c.emojis.goated.id = interaction.fields.getTextInputValue('e_goated').trim();
+          c.emojis.shield_blue.id = interaction.fields.getTextInputValue('e_shield').trim();
+          c.emojis.verify_green.id = interaction.fields.getTextInputValue('e_verify').trim();
+          return c;
+        });
+        return interaction.reply({ content: 'Emojis mis a jour.', ephemeral: true });
+      }
+
+      if (interaction.customId === 'suggestion_create_modal') {
+        const data = {
+          up: [],
+          down: [],
+          neutral: [],
+          authorId: interaction.user.id,
+          authorTag: interaction.user.tag,
+          title: interaction.fields.getTextInputValue('sugg_title'),
+          description: interaction.fields.getTextInputValue('sugg_desc'),
+          category: interaction.fields.getTextInputValue('sugg_category') || 'General',
+          status: 'pending',
+        };
+        const ch = await interaction.guild.channels.fetch(config.channels.suggestions).catch(() => null);
+        if (!ch?.isTextBased()) return interaction.reply({ content: 'Salon suggestions introuvable.', ephemeral: true });
+        const msg = await ch.send({ embeds: [buildSuggestionEmbed(data, interaction.user.tag)] });
+        updateGuildConfig(interaction.guildId, (c) => {
+          c.suggestions.votes[msg.id] = data;
+          return c;
+        });
+        await msg.edit({ components: buildSuggestionRows(client, config, msg.id, false) });
+        return interaction.reply({ content: 'Suggestion publiee.', ephemeral: true });
+      }
+
+      if (interaction.customId.startsWith('mod_reason_')) {
+        if (!isModerator(interaction.member, config)) return interaction.reply({ content: 'Moderation requise.', ephemeral: true });
+        const [, , action, targetId] = interaction.customId.split('_');
+        const reason = interaction.fields.getTextInputValue('reason') || 'Aucune raison';
+        const member = await interaction.guild.members.fetch(targetId).catch(() => null);
+        if (action === 'ban') await interaction.guild.members.ban(targetId, { reason });
+        else if (action === 'kick' && member) await member.kick(reason);
+        else if (action === 'timeout' && member) await member.timeout(60 * 60 * 1000, reason);
+        else if (action === 'untimeout' && member) await member.timeout(null, reason);
+        else if (action === 'warn') {
+          updateGuildConfig(interaction.guildId, (c) => {
+            c.moderation.warns[targetId] = c.moderation.warns[targetId] || [];
+            c.moderation.warns[targetId].push({ reason, by: interaction.user.id, date: new Date().toISOString() });
+            return c;
+          });
+        }
+        return interaction.reply({ content: `Action ${action} effectuee.`, ephemeral: true });
+      }
+
+      if (interaction.customId.startsWith('sugg_dec_')) {
+        if (!canApproveSuggestions(interaction.member, config)) {
+          return interaction.reply({ content: 'Admin requis.', ephemeral: true });
+        }
+        const [, , decision, messageId] = interaction.customId.split('_');
+        const reason = interaction.fields.getTextInputValue('reason') || 'Decision staff';
+        const data = config.suggestions.votes[messageId];
+        if (!data) return interaction.reply({ content: 'Introuvable.', ephemeral: true });
+        data.status = decision;
+        data.decisionReason = reason;
+        updateGuildConfig(interaction.guildId, (c) => {
+          c.suggestions.votes[messageId] = data;
+          return c;
+        });
+        const ch = await interaction.guild.channels.fetch(config.channels.suggestions).catch(() => null);
+        const msg = ch ? await ch.messages.fetch(messageId).catch(() => null) : null;
+        if (msg) {
+          await msg.edit({
+            embeds: [buildSuggestionEmbed(data, data.authorTag)],
+            components: buildSuggestionRows(client, config, messageId, true),
+          });
+        }
+        return interaction.reply({ content: `Suggestion ${decision}.`, ephemeral: true });
+      }
+    }
+
+    if (interaction.isButton() && interaction.customId.startsWith('sugg_')) {
+      const parts = interaction.customId.split('_');
+      const kind = parts[1];
+      const action = parts[2];
+      const messageId = parts.slice(3).join('_');
+      const data = config.suggestions.votes[messageId];
+      if (!data) return interaction.reply({ content: 'Introuvable.', ephemeral: true });
+
+      if (kind === 'vote') {
+        const uid = interaction.user.id;
+        data.up = data.up.filter((id) => id !== uid);
+        data.down = data.down.filter((id) => id !== uid);
+        data.neutral = data.neutral.filter((id) => id !== uid);
+        data[action].push(uid);
+        updateGuildConfig(interaction.guildId, (c) => {
+          c.suggestions.votes[messageId] = data;
+          return c;
+        });
+        await interaction.message.edit({ embeds: [buildSuggestionEmbed(data, data.authorTag)] });
+        return interaction.reply({ content: 'Vote enregistre.', ephemeral: true });
+      }
+
+      if (action === 'delete') {
+        if (!canDeleteSuggestions(interaction.member, config)) {
+          return interaction.reply({ content: 'Permission insuffisante.', ephemeral: true });
+        }
+        await interaction.message.delete().catch(() => {});
+        return interaction.reply({ content: 'Suggestion supprimee.', ephemeral: true });
+      }
+
+      if (action === 'approve' || action === 'reject') {
+        if (!canApproveSuggestions(interaction.member, config)) {
+          return interaction.reply({ content: 'Admin requis.', ephemeral: true });
+        }
+        const modal = new ModalBuilder().setCustomId(`sugg_dec_${action}_${messageId}`).setTitle('Motif');
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('reason').setLabel('Motif').setStyle(TextInputStyle.Paragraph).setRequired(false)
+          )
+        );
+        return interaction.showModal(modal);
+      }
+    }
+  } catch (err) {
+    console.error(err);
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({ content: 'Erreur.', ephemeral: true }).catch(() => {});
+    }
+  }
+});
+
+// ---------------- HTTP POUR RENDER WEB SERVICE ----------------
+const PORT = process.env.PORT || 3000;
+http
+  .createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('OK');
+  })
+  .listen(PORT, '0.0.0.0', () => {
+    console.log(`HTTP actif sur le port ${PORT}`);
+  });
+
+client.login(process.env.DISCORD_TOKEN);
